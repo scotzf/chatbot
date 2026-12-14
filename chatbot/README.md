@@ -18,6 +18,7 @@ Without a key it still answers everything in its own knowledge.
 |----------|-------------|
 | `/help`  | Commands    |
 | `/clear` | New chat    |
+| `/forget`| Forget last |
 | `/exit`  | Quit        |
 | Ctrl+C   | Stop reply  |
 
@@ -32,6 +33,8 @@ Without a key it still answers everything in its own knowledge.
 
 All knowledge lives in `knowledge/knowledge.db`. The starter script is
 `knowledge/seed.json`: add entries there and they load on the next start.
+Wrong answer? Type `/forget` right after it: that answer (every phrasing of it) is
+deleted, stays deleted after a restart, and the next ask goes to Grok.
 Delete `knowledge.db` to forget everything learned.
 
 ## Time limits

@@ -105,3 +105,38 @@ def test_blank_question_rejected(kb):
     bot = ChatBot(kb, FakeGrok(), "sys")
     with pytest.raises(ValueError):
         bot.ask("   ")
+
+
+def test_forget_close_match_removes_stored_entry(kb):
+    bot = ChatBot(kb, FakeGrok(), "sys")
+    answer(bot.ask("tell me your name"))
+    assert bot.forget() == "what is your name"
+    assert kb.exact("what is your name") is None
+    assert bot.history == []
+
+
+def test_forget_learned_answer(kb):
+    bot = ChatBot(kb, FakeGrok(), "sys")
+    answer(bot.ask("What is the capital of France?"))
+    assert bot.forget() == "what is the capital of france"
+    assert kb.exact("what is the capital of france") is None
+    assert bot.forget() is None  # nothing left to forget
+
+
+def test_forget_keeps_earlier_history(kb):
+    bot = ChatBot(kb, FakeGrok(), "sys")
+    answer(bot.ask("what is your name"))
+    answer(bot.ask("What is the capital of France?"))
+    bot.forget()
+    assert [m["content"] for m in bot.history] == ["what is your name", "I'm Bot."]
+
+
+def test_forget_unsaved_answer_does_nothing(kb):
+    bot = ChatBot(kb, FakeGrok(reply=["3pm"]), "sys")
+    answer(bot.ask("what time is it"))
+    assert bot.forget() is None
+    assert len(bot.history) == 2
+
+
+def test_forget_before_any_question(kb):
+    assert ChatBot(kb, FakeGrok(), "sys").forget() is None

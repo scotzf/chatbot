@@ -14,6 +14,9 @@ def test_handle_command():
     assert handle_command("/quit") == "exit"
     assert handle_command("/help") == "help"
     assert handle_command("/clear") == "clear"
+    assert handle_command("/forget") == "forget"
+    assert handle_command("／forget") == "forget"  # full-width slash
+    assert handle_command("／EXIT") == "exit"
     assert handle_command("/foo") == "unknown"
     assert handle_command("hello") is None
     assert handle_command("what is 1/2") is None
@@ -81,3 +84,20 @@ def test_ctrl_c_stops_reply_and_keeps_chatting():
 def test_unknown_command():
     text = session(["/foo", "/exit"])
     assert "/help" in text
+
+
+def test_forget_after_known_answer():
+    text = session(["hi", "/forget", "hi", "/exit"])
+    assert "🗑" in text
+    assert "No API key" in text  # "hi" is gone, so it went to Grok
+
+
+def test_forget_with_nothing_to_forget():
+    text = session(["／forget", "/exit"])
+    assert "Nothing to forget" in text
+
+
+def test_summary_counts_forgotten_separately():
+    text = session(["hi", "/forget", "/exit"])
+    assert "+-" not in text
+    assert "🗑 1" in text

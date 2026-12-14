@@ -84,6 +84,8 @@ CREATE TRIGGER IF NOT EXISTS entries_au AFTER UPDATE ON entries BEGIN
     INSERT INTO entries_fts(entries_fts, rowid, norm) VALUES ('delete', old.id, old.norm);
     INSERT INTO entries_fts(rowid, norm) VALUES (new.id, new.norm);
 END;
+-- Questions removed with /forget, so the starter script doesn't bring them back.
+CREATE TABLE IF NOT EXISTS forgotten (norm TEXT PRIMARY KEY);
 """
 
 
@@ -107,7 +109,17 @@ class KnowledgeBase:
         return self._answers.get(normalize(question))
 
     def search(self, question: str, threshold: float = 0.6) -> str | None:
+        match = self._search_entry(normalize(question), threshold)
+        return match[1] if match else None
+
+    def find(self, question: str, threshold: float = 0.6) -> tuple[str, str] | None:
+        """Exact, then close match. Returns (stored normalised question, answer)."""
         norm = normalize(question)
+        if norm in self._answers:
+            return norm, self._answers[norm]
+        return self._search_entry(norm, threshold)
+
+    def _search_entry(self, norm: str, threshold: float) -> tuple[str, str] | None:
         if not norm:
             return None
         fts_query = " OR ".join(f'"{w}"' for w in dict.fromkeys(norm.split()))
@@ -116,12 +128,26 @@ class KnowledgeBase:
             "WHERE entries_fts MATCH ? ORDER BY bm25(entries_fts) LIMIT 5",
             (fts_query,),
         ).fetchall()
-        best_score, best_answer = 0.0, None
+        best_score, best = 0.0, None
         for cand_norm, answer in rows:
             score = _similarity(norm, cand_norm)
             if score > best_score:
-                best_score, best_answer = score, answer
-        return best_answer if best_score >= threshold else None
+                best_score, best = score, (cand_norm, answer)
+        return best if best_score >= threshold else None
+
+    def remove(self, question: str) -> int:
+        """Forget a stored question's answer, along with every other phrasing that
+        gives the same answer. Returns how many entries were removed (0 if unknown)."""
+        answer = self._answers.get(normalize(question))
+        if answer is None:
+            return 0
+        norms = [n for (n,) in self._db.execute("SELECT norm FROM entries WHERE answer = ?", (answer,))]
+        self._db.execute("DELETE FROM entries WHERE answer = ?", (answer,))
+        self._db.executemany("INSERT OR IGNORE INTO forgotten(norm) VALUES (?)", [(n,) for n in norms])
+        self._db.commit()
+        for n in norms:
+            del self._answers[n]
+        return len(norms)
 
     def add(self, question: str, answer: str, *, commit: bool = True) -> bool:
         norm = normalize(question)
@@ -132,6 +158,7 @@ class KnowledgeBase:
             "ON CONFLICT(norm) DO UPDATE SET question = excluded.question, answer = excluded.answer",
             (norm, question.strip(), answer),
         )
+        self._db.execute("DELETE FROM forgotten WHERE norm = ?", (norm,))
         if commit:
             self._db.commit()
         self._answers[norm] = answer
@@ -140,10 +167,14 @@ class KnowledgeBase:
     def load_seed(self, seed_path: Path | str) -> int:
         """Add starter entries whose questions are not known yet. Returns how many were added."""
         data = json.loads(Path(seed_path).read_text(encoding="utf-8"))
+        forgotten = {n for (n,) in self._db.execute("SELECT norm FROM forgotten")}
         added = 0
         for item in data:
             for q in item["questions"]:
-                if normalize(q) not in self._answers and self.add(q, item["answer"], commit=False):
+                norm = normalize(q)
+                if norm in self._answers or norm in forgotten:
+                    continue
+                if self.add(q, item["answer"], commit=False):
                     added += 1
         self._db.commit()
         return added

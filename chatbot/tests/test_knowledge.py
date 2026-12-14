@@ -74,3 +74,54 @@ def test_load_seed_once(tmp_path):
     assert kb.load_seed(seed) == 2
     assert kb.load_seed(seed) == 0
     assert kb.exact("Hello") == "Hey!"
+
+
+def test_find_returns_matched_entry():
+    kb = KnowledgeBase(":memory:")
+    kb.add("what is your name", "I'm Bot.")
+    assert kb.find("What is your name?") == ("what is your name", "I'm Bot.")
+    assert kb.find("tell me your name") == ("what is your name", "I'm Bot.")
+    assert kb.find("how do volcanoes form") is None
+
+
+def test_remove():
+    kb = KnowledgeBase(":memory:")
+    kb.add("what is your name", "I'm Bot.")
+    assert kb.remove("what is your name") == 1
+    assert kb.remove("what is your name") == 0
+    assert kb.exact("what is your name") is None
+    assert kb.search("tell me your name") is None
+    assert len(kb) == 0
+
+
+def test_forgotten_seed_stays_forgotten(tmp_path):
+    seed = tmp_path / "seed.json"
+    seed.write_text(json.dumps([{"questions": ["hi"], "answer": "Hey!"}]), encoding="utf-8")
+    db = tmp_path / "k.db"
+    kb = KnowledgeBase(db)
+    kb.load_seed(seed)
+    kb.remove("hi")
+    kb.close()
+    kb2 = KnowledgeBase(db)
+    assert kb2.load_seed(seed) == 0
+    assert kb2.exact("hi") is None
+
+
+def test_relearning_clears_forgotten(tmp_path):
+    kb = KnowledgeBase(tmp_path / "k.db")
+    kb.add("hi", "Hey!")
+    kb.remove("hi")
+    kb.add("hi", "Back")
+    assert kb.exact("hi") == "Back"
+    assert kb.remove("hi") == 1
+
+
+def test_remove_drops_every_phrasing_of_that_answer():
+    kb = KnowledgeBase(":memory:")
+    for q in ["tell me a joke", "joke", "make me laugh"]:
+        kb.add(q, "Bad joke.")
+    kb.add("hi", "Hey!")
+    assert kb.remove("tell me a joke") == 3
+    assert kb.find("joke") is None
+    assert kb.find("tell me a joke") is None
+    assert kb.exact("hi") == "Hey!"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+import unicodedata
 from collections.abc import Callable
 from typing import Literal
 
@@ -24,15 +25,17 @@ PROMPT = "[bold bright_white]you ›[/] "
 COMMANDS = {
     "/help": ("help", "Commands"),
     "/clear": ("clear", "New chat"),
+    "/forget": ("forget", "Forget last"),
     "/exit": ("exit", "Quit"),
     "/quit": ("exit", None),
 }
 
-Command = Literal["help", "clear", "exit", "unknown"]
+Command = Literal["help", "clear", "forget", "exit", "unknown"]
 
 
 def handle_command(text: str) -> Command | None:
-    word = text.strip().lower()
+    # NFKC turns a full-width slash (／) and letters into plain ones.
+    word = unicodedata.normalize("NFKC", text).strip().lower()
     if not word.startswith("/"):
         return None
     entry = COMMANDS.get(word.split()[0])
@@ -87,6 +90,7 @@ class _Stats:
         self.start = time.perf_counter()
         self.known_at_start = known_at_start
         self.replies = {"known": 0, "grok": 0}
+        self.forgotten = 0
 
 
 def _answer(console: Console, bot: ChatBot, question: str, stats: _Stats) -> None:
@@ -140,6 +144,18 @@ def run(
             bot.clear()
             console.clear()
             _header(console, bot, grok_online)
+        elif command == "forget":
+            before = len(bot.kb)
+            forgotten = bot.forget()
+            if forgotten:
+                removed = before - len(bot.kb)
+                stats.forgotten += removed
+                console.print(Text.assemble(
+                    ("🗑 ", "yellow"), (forgotten, "bold yellow"),
+                    (f"  ×{removed}" if removed > 1 else "", "grey50"),
+                ))
+            else:
+                console.print(Text("✖ Nothing to forget", style="grey50"))
         elif command == "unknown":
             console.print(Text.assemble((f"✖ {line.strip()}", f"bold {ERROR}"), ("  → /help", "grey50")))
         else:
@@ -148,11 +164,13 @@ def run(
 
 
 def _summary(console: Console, bot: ChatBot, stats: _Stats) -> None:
-    learned = len(bot.kb) - stats.known_at_start
+    learned = len(bot.kb) - stats.known_at_start + stats.forgotten
     t = Text("\n")
     t.append(f"⏱ {format_duration(time.perf_counter() - stats.start)}", style="bold bright_white")
     t.append(f"   ⚡ {stats.replies['known']}", style=f"bold {KNOWN}")
     t.append(f"   🌐 {stats.replies['grok']}", style=f"bold {GROK}")
     if learned:
         t.append(f"   📚 +{learned}", style="bold green3")
+    if stats.forgotten:
+        t.append(f"   🗑 {stats.forgotten}", style="bold yellow")
     console.print(t)
