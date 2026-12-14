@@ -26,14 +26,23 @@ STOP_WORDS = frozenset(
     i me my you your yours we us our it its this that these those there here
     what whats who whos how hows why where when which
     to of in on at for with about and or but so if
-    tell please pls say give know just hey""".split()
+    tell please say give know just hey much very really lot so""".split()
 )
 
 
+SHORTHAND = {
+    "u": "you", "ya": "you", "ur": "your", "r": "are", "y": "why",
+    "pls": "please", "plz": "please", "thx": "thanks", "tnx": "thanks",
+    "wat": "what", "wut": "what", "wht": "what", "abt": "about", "bc": "because",
+}
+
+
 def normalize(text: str) -> str:
-    """Lowercase, drop apostrophes, turn other punctuation into spaces, collapse spaces."""
+    """Lowercase, drop apostrophes, turn other punctuation into spaces, expand chat
+    shorthand ("ur" -> "your"), collapse spaces."""
     text = _APOSTROPHES.sub("", text.lower())
-    return " ".join(_NON_WORD.sub(" ", text).replace("_", " ").split())
+    words = _NON_WORD.sub(" ", text).replace("_", " ").split()
+    return " ".join(SHORTHAND.get(w, w) for w in words)
 
 
 def is_time_sensitive(text: str) -> bool:

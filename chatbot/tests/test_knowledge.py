@@ -9,6 +9,12 @@ def test_normalize():
     assert normalize("Héllo 👋") == "héllo"
 
 
+def test_normalize_expands_chat_shorthand():
+    assert normalize("whats ur name") == "whats your name"
+    assert normalize("how r u") == "how are you"
+    assert normalize("thx") == "thanks"
+
+
 def test_is_time_sensitive():
     assert is_time_sensitive("What time is it?")
     assert is_time_sensitive("latest news please")
