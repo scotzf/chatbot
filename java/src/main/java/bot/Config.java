@@ -35,6 +35,9 @@ public record Config(String apiKey, String model, Duration firstWord, Duration t
     public static Config load(Path dataDir, Path workDir, Map<String, String> env) {
         Map<String, String> settings = new HashMap<>(readEnvFile(dataDir.resolve(".env")));
         settings.putAll(readEnvFile(workDir.resolve(".env")));
+        if (!settings.containsKey("XAI_API_KEY") && env.get("GROQ_API_KEY") != null) {
+            settings.put("XAI_API_KEY", env.get("GROQ_API_KEY"));
+        }
         for (String name : List.of("XAI_API_KEY", "GROK_MODEL", "FIRST_WORD_TIMEOUT", "TOTAL_TIMEOUT")) {
             String v = env.get(name);
             if (v != null && !v.isBlank()) settings.put(name, v);
@@ -43,7 +46,7 @@ public record Config(String apiKey, String model, Duration firstWord, Duration t
         String model = settings.getOrDefault("GROK_MODEL", "").strip();
         return new Config(
             key.isEmpty() ? null : key,
-            model.isEmpty() ? "grok-4" : model,
+            model.isEmpty() ? null : model, // null: the provider's default
             seconds(settings.get("FIRST_WORD_TIMEOUT"), 10),
             seconds(settings.get("TOTAL_TIMEOUT"), 60),
             dataDir);

@@ -50,7 +50,7 @@ public final class Main {
                 if (seed != null) kb.loadSeed(new InputStreamReader(seed, StandardCharsets.UTF_8));
             }
 
-            GrokClient[] grok = {new GrokClient(cfg.apiKey(), cfg.model(), cfg.firstWord(), cfg.total(), GrokClient.XAI_BASE_URL)};
+            GrokClient[] grok = {GrokClient.forKey(cfg.apiKey(), cfg.model(), cfg.firstWord(), cfg.total())};
             ChatBot bot = new ChatBot(kb, grok[0], Config.SYSTEM_PROMPT);
 
             Ui.KeyStore keys = new Ui.KeyStore() {
@@ -60,8 +60,12 @@ public final class Main {
 
                 public void save(String key) throws Exception {
                     Config.saveKey(dataDir, key);
-                    grok[0] = new GrokClient(key, cfg.model(), cfg.firstWord(), cfg.total(), GrokClient.XAI_BASE_URL);
+                    grok[0] = GrokClient.forKey(key, cfg.model(), cfg.firstWord(), cfg.total());
                     bot.setGrok(grok[0]);
+                }
+
+                public String name() {
+                    return grok[0].provider().label();
                 }
             };
 

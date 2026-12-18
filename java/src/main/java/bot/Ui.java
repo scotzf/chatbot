@@ -17,11 +17,14 @@ public final class Ui {
         String read(String prompt, boolean secret);
     }
 
-    /** Where the Grok key lives. */
+    /** Where the AI key lives. */
     public interface KeyStore {
         boolean online();
 
         void save(String key) throws Exception;
+
+        /** "Grok" or "Groq", depending on the key. */
+        String name();
     }
 
     private record CommandInfo(Command command, String label) {}
@@ -32,7 +35,7 @@ public final class Ui {
         COMMANDS.put("/help", new CommandInfo(Command.HELP, "Commands"));
         COMMANDS.put("/clear", new CommandInfo(Command.CLEAR, "New chat"));
         COMMANDS.put("/forget", new CommandInfo(Command.FORGET, "Forget last"));
-        COMMANDS.put("/key", new CommandInfo(Command.KEY, "Grok key"));
+        COMMANDS.put("/key", new CommandInfo(Command.KEY, "AI key"));
         COMMANDS.put("/exit", new CommandInfo(Command.EXIT, "Quit"));
         COMMANDS.put("/quit", new CommandInfo(Command.EXIT, null));
     }
@@ -116,7 +119,10 @@ public final class Ui {
                 header();
             }
             case FORGET -> forget();
-            case KEY -> key();
+            case KEY -> {
+                String[] parts = line.strip().split("\\s+", 2);
+                key(parts.length > 1 ? parts[1] : null);
+            }
             default -> out.println(st.paint(st.cross() + " " + line.strip(), Style.BOLD, Style.ERROR)
                 + st.paint("  → /help", Style.MUTED));
         }
@@ -128,8 +134,9 @@ public final class Ui {
         out.println(st.paint(" " + st.diamond() + " Bot ", Style.BADGE)
             + "   " + st.paint(st.known() + " " + bot.knowledge().size(), Style.BOLD, Style.KNOWN)
             + "   " + st.paint(st.dot() + " ", online ? Style.GOOD : Style.ERROR)
-            + (online ? st.paint("Grok", Style.BOLD, Style.GROK) : st.paint("Grok", Style.MUTED)));
-        int w = Math.max(20, width.getAsInt());
+            + (online ? st.paint(keys.name(), Style.BOLD, Style.GROK) : st.paint(keys.name(), Style.MUTED)));
+        // One column short of the edge, so terminals never wrap it.
+        int w = Math.max(20, width.getAsInt()) - 1;
         out.println(st.paint(st.rule().repeat(w - 6), Style.FAINT) + " " + st.paint("/help", Style.MUTED));
     }
 
@@ -155,8 +162,9 @@ public final class Ui {
             + (removed > 1 ? st.paint("  ×" + removed, Style.MUTED) : ""));
     }
 
-    private void key() {
-        String k = in.read(st.paint("key ›", Style.BOLD, Style.GROK) + " ", true);
+    /** {@code /key} asks for the key (hidden); {@code /key <key>} takes it straight away. */
+    private void key(String given) {
+        String k = given != null ? given : in.read(st.paint("key ›", Style.BOLD, Style.GROK) + " ", true);
         if (k == null || k.isBlank()) {
             out.println(st.paint(st.cross() + " No key", Style.MUTED));
             return;
@@ -164,7 +172,7 @@ public final class Ui {
         try {
             keys.save(k.strip());
             out.println(st.paint(st.check() + " Key saved", Style.BOLD, Style.GOOD)
-                + "   " + st.paint(st.dot() + " ", Style.GOOD) + st.paint("Grok", Style.BOLD, Style.GROK));
+                + "   " + st.paint(st.dot() + " ", Style.GOOD) + st.paint(keys.name(), Style.BOLD, Style.GROK));
         } catch (Exception e) {
             out.println(st.paint(st.cross() + " Couldn't save key", Style.BOLD, Style.ERROR));
         }

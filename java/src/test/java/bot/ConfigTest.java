@@ -16,7 +16,7 @@ class ConfigTest {
     void defaultsWithNothingSet(@TempDir Path data, @TempDir Path work) {
         Config c = Config.load(data, work, Map.of());
         assertNull(c.apiKey());
-        assertEquals("grok-4", c.model());
+        assertNull(c.model()); // each provider has its own default
         assertEquals(Duration.ofSeconds(10), c.firstWord());
         assertEquals(Duration.ofSeconds(60), c.total());
         assertEquals(data.resolve("knowledge.db"), c.dbPath());
@@ -45,6 +45,11 @@ class ConfigTest {
         assertEquals("work", Config.load(data, work, Map.of()).apiKey());
         assertEquals("data-model", Config.load(data, work, Map.of()).model());
         assertEquals("env", Config.load(data, work, Map.of("XAI_API_KEY", "env")).apiKey());
+    }
+
+    @Test
+    void groqKeyFromEnvironment(@TempDir Path data, @TempDir Path work) {
+        assertEquals("gsk_1", Config.load(data, work, Map.of("GROQ_API_KEY", "gsk_1")).apiKey());
     }
 
     @Test

@@ -24,7 +24,8 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Streaming client for Grok (xAI's OpenAI-compatible chat API), with time limits and friendly errors.
+ * Streaming client for Grok (xAI) or Groq: both speak the same OpenAI-style chat API. The key
+ * decides which: Groq keys start with "gsk_", xAI keys with "xai-". Time limits and friendly errors.
  *
  * <p>Time limits: Grok must send its first word within {@code firstWord}, and never go silent for
  * longer than that mid-reply. The whole reply must finish within {@code total}.
@@ -32,6 +33,45 @@ import java.util.concurrent.TimeUnit;
 public final class GrokClient implements ReplySource {
 
     public static final String XAI_BASE_URL = "https://api.x.ai/v1";
+
+    /** Where a key belongs, and that service's default model. */
+    public enum Provider {
+        XAI("Grok", XAI_BASE_URL, "grok-4"),
+        GROQ("Groq", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile");
+
+        private final String label;
+        private final String baseUrl;
+        private final String defaultModel;
+
+        Provider(String label, String baseUrl, String defaultModel) {
+            this.label = label;
+            this.baseUrl = baseUrl;
+            this.defaultModel = defaultModel;
+        }
+
+        public String label() {
+            return label;
+        }
+
+        public String baseUrl() {
+            return baseUrl;
+        }
+
+        public String defaultModel() {
+            return defaultModel;
+        }
+
+        public static Provider forKey(String key) {
+            return key != null && key.strip().startsWith("gsk_") ? GROQ : XAI;
+        }
+    }
+
+    /** A client for whichever service the key belongs to; {@code model} null means its default. */
+    public static GrokClient forKey(String key, String model, Duration firstWord, Duration total) {
+        Provider p = Provider.forKey(key);
+        String m = model == null || model.isBlank() ? p.defaultModel() : model.strip();
+        return new GrokClient(key, m, firstWord, total, p.baseUrl());
+    }
 
     private final String apiKey;
     private final String model;
@@ -55,6 +95,14 @@ public final class GrokClient implements ReplySource {
 
     public boolean hasKey() {
         return apiKey != null;
+    }
+
+    public Provider provider() {
+        return Provider.forKey(apiKey);
+    }
+
+    public String model() {
+        return model;
     }
 
     @Override
@@ -88,7 +136,7 @@ public final class GrokClient implements ReplySource {
     /** Turn a failed response into a message, using the error text when it says more than the code. */
     static GrokError errorFor(int status, String body) {
         String text = body == null ? "" : body.toLowerCase(java.util.Locale.ROOT);
-        if (text.contains("credit")) return new GrokError("No credit", "Add credit at console.x.ai");
+        if (text.contains("credit")) return new GrokError("No credit", "Add credit to your account");
         if (status == 401 || status == 403 || text.contains("api key")) {
             return new GrokError("Bad API key", "Type /key to change it");
         }

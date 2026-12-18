@@ -204,6 +204,27 @@ class GrokClientTest {
     }
 
     @Test
+    void providerFromKey() {
+        assertEquals(GrokClient.Provider.GROQ, GrokClient.Provider.forKey("gsk_abc"));
+        assertEquals(GrokClient.Provider.XAI, GrokClient.Provider.forKey("xai-abc"));
+        assertEquals(GrokClient.Provider.XAI, GrokClient.Provider.forKey("something-else"));
+        assertEquals(GrokClient.Provider.XAI, GrokClient.Provider.forKey(null));
+        assertEquals("https://api.groq.com/openai/v1", GrokClient.Provider.GROQ.baseUrl());
+        assertEquals("Groq", GrokClient.Provider.GROQ.label());
+        assertEquals("Grok", GrokClient.Provider.XAI.label());
+    }
+
+    @Test
+    void forKeyPicksProviderAndDefaultModel() {
+        GrokClient groq = GrokClient.forKey(" gsk_abc ", null, Duration.ofSeconds(10), Duration.ofSeconds(60));
+        assertEquals(GrokClient.Provider.GROQ, groq.provider());
+        assertEquals("llama-3.3-70b-versatile", groq.model());
+        GrokClient xai = GrokClient.forKey("xai-abc", null, Duration.ofSeconds(10), Duration.ofSeconds(60));
+        assertEquals("grok-4", xai.model());
+        assertEquals("my-model", GrokClient.forKey("gsk_abc", "my-model", Duration.ofSeconds(10), Duration.ofSeconds(60)).model());
+    }
+
+    @Test
     void parsesSseLines() {
         assertEquals("Hi", GrokClient.contentOf("data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}"));
         assertNull(GrokClient.contentOf("data: {\"choices\":[{\"delta\":{}}]}"));

@@ -48,6 +48,10 @@ class UiTest {
         public void save(String key) {
             saved.add(key);
         }
+
+        public String name() {
+            return saved.isEmpty() ? "Grok" : GrokClient.Provider.forKey(saved.get(saved.size() - 1)).label();
+        }
     }
 
     static String session(ReplySource grok, Keys keys, String... lines) {
@@ -147,6 +151,14 @@ class UiTest {
         String text = session(new NoKeyGrok(), keys, "/key", "xai-abc", "/exit");
         assertEquals(List.of("xai-abc"), keys.saved);
         assertTrue(text.contains("Key saved"), text);
+    }
+
+    @Test
+    void keyOnOneLine() {
+        Keys keys = new Keys();
+        String text = session(new NoKeyGrok(), keys, "/key gsk_abc123", "/exit");
+        assertEquals(List.of("gsk_abc123"), keys.saved);
+        assertTrue(text.contains("Groq"), text);
     }
 
     @Test
