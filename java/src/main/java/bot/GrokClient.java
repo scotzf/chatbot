@@ -85,13 +85,18 @@ public final class GrokClient implements ReplySource {
         return new Stream(request, deadline);
     }
 
-    static GrokError errorForStatus(int status) {
-        return switch (status) {
-            case 401, 403 -> new GrokError("Bad API key", "Type /key to change it");
-            case 404 -> new GrokError("Unknown model", "Check GROK_MODEL in .env");
-            case 429 -> new GrokError("Rate limited", "Wait a moment, or check your xAI credit");
-            default -> new GrokError("Grok error", "Something went wrong on Grok's side (" + status + ")");
-        };
+    /** Turn a failed response into a message, using the error text when it says more than the code. */
+    static GrokError errorFor(int status, String body) {
+        String text = body == null ? "" : body.toLowerCase(java.util.Locale.ROOT);
+        if (text.contains("credit")) return new GrokError("No credit", "Add credit at console.x.ai");
+        if (status == 401 || status == 403 || text.contains("api key")) {
+            return new GrokError("Bad API key", "Type /key to change it");
+        }
+        if (status == 404 || text.contains("model") && (text.contains("not exist") || text.contains("not found"))) {
+            return new GrokError("Unknown model", "Check GROK_MODEL in .env");
+        }
+        if (status == 429) return new GrokError("Rate limited", "Wait a moment and try again");
+        return new GrokError("Grok error", "Something went wrong on Grok's side (" + status + ")");
     }
 
     /** The text in one server-sent-event line, or null if it carries none. */
@@ -158,8 +163,13 @@ public final class GrokClient implements ReplySource {
                 return;
             }
             if (response.statusCode() != 200) {
-                closeQuietly(body);
-                fail(errorForStatus(response.statusCode()));
+                String text = "";
+                try (InputStream b = body) {
+                    text = new String(b.readNBytes(4096), StandardCharsets.UTF_8);
+                } catch (IOException ignored) {
+                    // the status code alone will do
+                }
+                fail(errorFor(response.statusCode(), text));
                 return;
             }
             read();

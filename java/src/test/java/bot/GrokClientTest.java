@@ -19,7 +19,7 @@ import org.junit.jupiter.api.Test;
 /** GrokClient against a local fake of xAI's streaming endpoint. */
 class GrokClientTest {
 
-    enum Mode { OK, SILENT, SLOW, AUTH, NOT_FOUND, RATE }
+    enum Mode { OK, SILENT, SLOW, AUTH, NOT_FOUND, RATE, BAD_KEY_400 }
 
     HttpServer server;
     final AtomicReference<Mode> mode = new AtomicReference<>(Mode.OK);
@@ -52,10 +52,12 @@ class GrokClientTest {
             case AUTH -> 401;
             case NOT_FOUND -> 404;
             case RATE -> 429;
+            case BAD_KEY_400 -> 400;
             default -> 200;
         };
         if (status != 200) {
-            byte[] b = "{\"error\":\"x\"}".getBytes(StandardCharsets.UTF_8);
+            String err = mode.get() == Mode.BAD_KEY_400 ? "Incorrect API key provided." : "x";
+            byte[] b = ("{\"error\":\"" + err + "\"}").getBytes(StandardCharsets.UTF_8);
             ex.sendResponseHeaders(status, b.length);
             ex.getResponseBody().write(b);
             ex.close();
@@ -179,6 +181,26 @@ class GrokClientTest {
         long t1 = System.nanoTime();
         assertThrows(Chunks.Cancelled.class, c::hasNext);
         assertTrue(System.nanoTime() - t1 < 1_500_000_000L, "stop must be quick");
+    }
+
+    @Test
+    void errorsReadFromBody() {
+        // what xAI really sends for a wrong key
+        String xaiBadKey = "{\"code\":\"invalid-argument\",\"error\":\"Incorrect API key provided. "
+            + "You can obtain an API key from https://console.x.ai.\"}";
+        assertEquals("Bad API key", GrokClient.errorFor(400, xaiBadKey).title());
+        assertEquals("Bad API key", GrokClient.errorFor(401, "").title());
+        assertEquals("No credit", GrokClient.errorFor(403, "{\"error\":\"Your team doesn't have any credits\"}").title());
+        assertEquals("Unknown model", GrokClient.errorFor(400, "{\"error\":\"The model grok-x does not exist\"}").title());
+        assertEquals("Unknown model", GrokClient.errorFor(404, "").title());
+        assertEquals("Rate limited", GrokClient.errorFor(429, "").title());
+        assertEquals("Grok error", GrokClient.errorFor(500, "boom").title());
+    }
+
+    @Test
+    void badKeyAs400FromServer() {
+        mode.set(Mode.BAD_KEY_400);
+        assertEquals("Bad API key", titleOf(() -> drain(client().stream(HI))));
     }
 
     @Test

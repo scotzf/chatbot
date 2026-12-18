@@ -1,0 +1,90 @@
+package bot;
+
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.PrintWriter;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import org.jline.reader.EndOfFileException;
+import org.jline.reader.LineReader;
+import org.jline.reader.LineReaderBuilder;
+import org.jline.reader.UserInterruptException;
+import org.jline.terminal.Terminal;
+import org.jline.terminal.TerminalBuilder;
+
+/** Start the chatbot. Double-click Bot.exe, or: java -jar chatbot.jar */
+public final class Main {
+
+    public static void main(String[] args) {
+        try {
+            run();
+        } catch (Throwable t) {
+            // Started by double-click: keep the window open long enough to read what went wrong.
+            System.err.println("Bot couldn't start: " + t.getMessage());
+            System.err.println("Press Enter to close.");
+            try {
+                System.in.read();
+            } catch (Exception ignored) {
+                // closing anyway
+            }
+            System.exit(1);
+        }
+    }
+
+    private static void run() throws Exception {
+        Path dataDir = Config.dataDir(System.getenv(), Path.of(System.getProperty("user.home")));
+        Config cfg = Config.load(dataDir, Path.of("").toAbsolutePath(), System.getenv());
+        // SQLite unpacks a small native library at start. Keep it in Bot's own folder,
+        // which is always writable, rather than the system temp folder.
+        Path nativeDir = java.nio.file.Files.createDirectories(dataDir.resolve("native"));
+        System.setProperty("org.sqlite.tmpdir", nativeDir.toString());
+
+        try (Terminal terminal = TerminalBuilder.builder()
+                .system(true)
+                .name("Bot")
+                .encoding(StandardCharsets.UTF_8)
+                .build();
+             KnowledgeBase kb = new KnowledgeBase(cfg.dbPath())) {
+
+            try (InputStream seed = Main.class.getResourceAsStream("/seed.json")) {
+                if (seed != null) kb.loadSeed(new InputStreamReader(seed, StandardCharsets.UTF_8));
+            }
+
+            GrokClient[] grok = {new GrokClient(cfg.apiKey(), cfg.model(), cfg.firstWord(), cfg.total(), GrokClient.XAI_BASE_URL)};
+            ChatBot bot = new ChatBot(kb, grok[0], Config.SYSTEM_PROMPT);
+
+            Ui.KeyStore keys = new Ui.KeyStore() {
+                public boolean online() {
+                    return grok[0].hasKey();
+                }
+
+                public void save(String key) throws Exception {
+                    Config.saveKey(dataDir, key);
+                    grok[0] = new GrokClient(key, cfg.model(), cfg.firstWord(), cfg.total(), GrokClient.XAI_BASE_URL);
+                    bot.setGrok(grok[0]);
+                }
+            };
+
+            LineReader reader = LineReaderBuilder.builder()
+                .terminal(terminal)
+                .appName("Bot")
+                .option(LineReader.Option.DISABLE_EVENT_EXPANSION, true) // "!" is just a character
+                .build();
+            Ui.Input input = (prompt, secret) -> {
+                try {
+                    return secret ? reader.readLine(prompt, '*') : reader.readLine(prompt);
+                } catch (UserInterruptException | EndOfFileException e) {
+                    return null;
+                }
+            };
+
+            boolean color = !Terminal.TYPE_DUMB.equals(terminal.getType());
+            PrintWriter out = terminal.writer();
+            if (color) out.print("\033]0;Bot\007"); // window title
+            Ui ui = new Ui(bot, out, input, Style.detect(color),
+                () -> terminal.getWidth() > 0 ? terminal.getWidth() : 80, keys, color);
+            terminal.handle(Terminal.Signal.INT, s -> ui.interrupt()); // Ctrl+C stops a reply
+            ui.run();
+        }
+    }
+}
