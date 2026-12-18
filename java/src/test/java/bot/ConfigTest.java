@@ -48,6 +48,24 @@ class ConfigTest {
     }
 
     @Test
+    void modelSettingPerService(@TempDir Path data, @TempDir Path work) throws IOException {
+        Files.writeString(data.resolve(".env"), "GROQ_MODEL=llama-x\n");
+        Config c = Config.load(data, work, Map.of());
+        assertEquals("llama-x", c.modelFor(GrokClient.Provider.GROQ));
+        assertNull(c.modelFor(GrokClient.Provider.XAI));
+    }
+
+    @Test
+    void saveSettingKeepsKey(@TempDir Path data, @TempDir Path work) throws IOException {
+        Config.saveKey(data, "gsk_1");
+        Config.saveSetting(data, "GROQ_MODEL", "m1");
+        Config.saveSetting(data, "GROQ_MODEL", "m2");
+        Config c = Config.load(data, work, Map.of());
+        assertEquals("gsk_1", c.apiKey());
+        assertEquals("m2", c.modelFor(GrokClient.Provider.GROQ));
+    }
+
+    @Test
     void groqKeyFromEnvironment(@TempDir Path data, @TempDir Path work) {
         assertEquals("gsk_1", Config.load(data, work, Map.of("GROQ_API_KEY", "gsk_1")).apiKey());
     }

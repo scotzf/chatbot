@@ -19,7 +19,7 @@ import org.junit.jupiter.api.Test;
 /** GrokClient against a local fake of xAI's streaming endpoint. */
 class GrokClientTest {
 
-    enum Mode { OK, SILENT, SLOW, AUTH, NOT_FOUND, RATE, BAD_KEY_400 }
+    enum Mode { OK, SILENT, SLOW, AUTH, NOT_FOUND, RATE, BAD_KEY_400, MODEL_GONE, NO_CHAT_MODELS }
 
     HttpServer server;
     final AtomicReference<Mode> mode = new AtomicReference<>(Mode.OK);
@@ -30,6 +30,7 @@ class GrokClientTest {
     void start() throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/v1/chat/completions", this::handle);
+        server.createContext("/v1/models", this::models);
         server.start();
     }
 
@@ -46,8 +47,28 @@ class GrokClientTest {
         return "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"" + text + "\"}}]}\n\n";
     }
 
+    void models(HttpExchange ex) throws IOException {
+        String list = mode.get() == Mode.NO_CHAT_MODELS
+            ? "{\"object\":\"list\",\"data\":[{\"id\":\"whisper-large-v3\"}]}"
+            : "{\"object\":\"list\",\"data\":[{\"id\":\"whisper-large-v3\"},{\"id\":\"good-model\"}]}";
+        byte[] b = list.getBytes(StandardCharsets.UTF_8);
+        ex.sendResponseHeaders(200, b.length);
+        ex.getResponseBody().write(b);
+        ex.close();
+    }
+
     void handle(HttpExchange ex) throws IOException {
         lastBody.set(new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+        boolean modelGone = (mode.get() == Mode.MODEL_GONE || mode.get() == Mode.NO_CHAT_MODELS)
+            && !lastBody.get().contains("\"model\":\"good-model\"");
+        if (modelGone) {
+            byte[] b = "{\"error\":{\"message\":\"The model `bad-model` does not exist or you do not have access to it.\",\"code\":\"model_not_found\"}}"
+                .getBytes(StandardCharsets.UTF_8);
+            ex.sendResponseHeaders(404, b.length);
+            ex.getResponseBody().write(b);
+            ex.close();
+            return;
+        }
         int status = switch (mode.get()) {
             case AUTH -> 401;
             case NOT_FOUND -> 404;
@@ -194,7 +215,7 @@ class GrokClientTest {
         assertEquals("Unknown model", GrokClient.errorFor(400, "{\"error\":\"The model grok-x does not exist\"}").title());
         assertEquals("Unknown model", GrokClient.errorFor(404, "").title());
         assertEquals("Rate limited", GrokClient.errorFor(429, "").title());
-        assertEquals("Grok error", GrokClient.errorFor(500, "boom").title());
+        assertEquals("AI error", GrokClient.errorFor(500, "boom").title());
     }
 
     @Test
@@ -222,6 +243,47 @@ class GrokClientTest {
         GrokClient xai = GrokClient.forKey("xai-abc", null, Duration.ofSeconds(10), Duration.ofSeconds(60));
         assertEquals("grok-4", xai.model());
         assertEquals("my-model", GrokClient.forKey("gsk_abc", "my-model", Duration.ofSeconds(10), Duration.ofSeconds(60)).model());
+    }
+
+    @Test
+    void unknownModelFallsBackToOneTheServiceOffers() {
+        mode.set(Mode.MODEL_GONE);
+        GrokClient c = new GrokClient("test-key", "bad-model", Duration.ofSeconds(10), Duration.ofSeconds(60), url());
+        List<String> changed = new ArrayList<>();
+        c.onModelChange(changed::add);
+        assertEquals(List.of("Hello", " there", "!"), drain(c.stream(HI)));
+        assertEquals("good-model", c.model());
+        assertEquals(List.of("good-model"), changed);
+        assertEquals(List.of("Hello", " there", "!"), drain(c.stream(HI))); // next time: straight away
+        assertEquals(List.of("good-model"), changed);
+    }
+
+    @Test
+    void unknownModelWithNothingUsableNamesTheModel() {
+        mode.set(Mode.NO_CHAT_MODELS);
+        GrokClient c = new GrokClient("test-key", "bad-model", Duration.ofSeconds(10), Duration.ofSeconds(60), url());
+        GrokError e = assertThrows(GrokError.class, () -> drain(c.stream(HI)));
+        assertEquals("Unknown model", e.title());
+        assertTrue(e.hint().contains("bad-model"), e.hint());
+    }
+
+    @Test
+    void pickModel() {
+        var groq = GrokClient.Provider.GROQ;
+        assertEquals("openai/gpt-oss-20b",
+            GrokClient.pickModel(groq, List.of("whisper-large-v3", "openai/gpt-oss-20b", "llama-3.1-8b-instant")));
+        assertEquals("some-new-chat",
+            GrokClient.pickModel(groq, List.of("whisper-large-v3", "meta-llama/llama-guard-4-12b", "some-new-chat")));
+        assertEquals("grok-5",
+            GrokClient.pickModel(GrokClient.Provider.XAI, List.of("grok-2-image", "grok-4", "grok-5")));
+        assertNull(GrokClient.pickModel(groq, List.of("whisper-large-v3", "playai-tts")));
+        assertNull(GrokClient.pickModel(groq, List.of()));
+    }
+
+    @Test
+    void decommissionedModelIsUnknownModel() {
+        assertEquals("Unknown model", GrokClient.errorFor(400,
+            "{\"error\":{\"message\":\"The model `x` has been decommissioned\"}}").title());
     }
 
     @Test

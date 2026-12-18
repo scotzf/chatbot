@@ -31,6 +31,20 @@ public final class Main {
         }
     }
 
+    /** A client for the key's service; if its model is unavailable, the one picked instead is remembered. */
+    private static GrokClient client(Config cfg, Path dataDir, String key) {
+        GrokClient.Provider provider = GrokClient.Provider.forKey(key);
+        GrokClient c = GrokClient.forKey(key, cfg.modelFor(provider), cfg.firstWord(), cfg.total());
+        c.onModelChange(model -> {
+            try {
+                Config.saveSetting(dataDir, provider.modelSetting(), model);
+            } catch (java.io.IOException ignored) {
+                // it still works this session
+            }
+        });
+        return c;
+    }
+
     private static void run() throws Exception {
         Path dataDir = Config.dataDir(System.getenv(), Path.of(System.getProperty("user.home")));
         Config cfg = Config.load(dataDir, Path.of("").toAbsolutePath(), System.getenv());
@@ -50,7 +64,7 @@ public final class Main {
                 if (seed != null) kb.loadSeed(new InputStreamReader(seed, StandardCharsets.UTF_8));
             }
 
-            GrokClient[] grok = {GrokClient.forKey(cfg.apiKey(), cfg.model(), cfg.firstWord(), cfg.total())};
+            GrokClient[] grok = {client(cfg, dataDir, cfg.apiKey())};
             ChatBot bot = new ChatBot(kb, grok[0], Config.SYSTEM_PROMPT);
 
             Ui.KeyStore keys = new Ui.KeyStore() {
@@ -60,7 +74,7 @@ public final class Main {
 
                 public void save(String key) throws Exception {
                     Config.saveKey(dataDir, key);
-                    grok[0] = GrokClient.forKey(key, cfg.model(), cfg.firstWord(), cfg.total());
+                    grok[0] = client(cfg, dataDir, key);
                     bot.setGrok(grok[0]);
                 }
 

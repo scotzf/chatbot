@@ -36,17 +36,27 @@ public final class GrokClient implements ReplySource {
 
     /** Where a key belongs, and that service's default model. */
     public enum Provider {
-        XAI("Grok", XAI_BASE_URL, "grok-4"),
-        GROQ("Groq", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile");
+        XAI("Grok", XAI_BASE_URL, "grok-4", "GROK_MODEL", List.of()),
+        GROQ("Groq", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile", "GROQ_MODEL",
+            List.of("llama-3.3-70b-versatile", "openai/gpt-oss-120b", "openai/gpt-oss-20b", "llama-3.1-8b-instant"));
 
         private final String label;
         private final String baseUrl;
         private final String defaultModel;
+        private final String modelSetting;
+        private final List<String> preferred;
 
-        Provider(String label, String baseUrl, String defaultModel) {
+        Provider(String label, String baseUrl, String defaultModel, String modelSetting, List<String> preferred) {
             this.label = label;
             this.baseUrl = baseUrl;
             this.defaultModel = defaultModel;
+            this.modelSetting = modelSetting;
+            this.preferred = preferred;
+        }
+
+        /** The .env setting that names this service's model. */
+        public String modelSetting() {
+            return modelSetting;
         }
 
         public String label() {
@@ -74,7 +84,8 @@ public final class GrokClient implements ReplySource {
     }
 
     private final String apiKey;
-    private final String model;
+    private volatile String model;
+    private volatile java.util.function.Consumer<String> onModelChange = m -> {};
     private final Duration firstWord;
     private final Duration total;
     private final String baseUrl;
@@ -105,6 +116,72 @@ public final class GrokClient implements ReplySource {
         return model;
     }
 
+    /** Called when the configured model was unavailable and another one was picked. */
+    public void onModelChange(java.util.function.Consumer<String> listener) {
+        this.onModelChange = listener;
+    }
+
+    /** Words in model names that aren't for chatting. */
+    private static final List<String> NOT_CHAT = List.of(
+        "whisper", "tts", "guard", "embed", "image", "vision", "imagine", "orpheus", "speech",
+        "audio", "transcri", "moderation");
+
+    /** A good chat model from what the service offers, or null if none fits. */
+    static String pickModel(Provider provider, List<String> ids) {
+        List<String> usable = new java.util.ArrayList<>();
+        for (String id : ids) {
+            String lower = id.toLowerCase(java.util.Locale.ROOT);
+            if (NOT_CHAT.stream().noneMatch(lower::contains)) usable.add(id);
+        }
+        for (String p : provider.preferred) if (usable.contains(p)) return p;
+        if (provider == Provider.XAI) {
+            // Newest Grok: names sort by version (grok-3 < grok-4 < grok-5).
+            String best = usable.stream().filter(id -> id.contains("grok")).max(String::compareTo).orElse(null);
+            if (best != null) return best;
+        }
+        return usable.isEmpty() ? null : usable.get(0);
+    }
+
+    /** The model ids this key may use, or an empty list if the service won't say. */
+    List<String> listModels() {
+        HttpRequest req = HttpRequest.newBuilder(URI.create(baseUrl + "/models"))
+            .timeout(firstWord)
+            .header("Authorization", "Bearer " + apiKey)
+            .GET()
+            .build();
+        List<String> ids = new java.util.ArrayList<>();
+        try {
+            HttpResponse<String> res = http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (res.statusCode() != 200) return ids;
+            JsonArray data = JsonParser.parseString(res.body()).getAsJsonObject().getAsJsonArray("data");
+            if (data == null) return ids;
+            for (JsonElement e : data) {
+                JsonObject m = e.getAsJsonObject();
+                if (m.has("active") && !m.get("active").getAsBoolean()) continue;
+                if (m.has("id")) ids.add(m.get("id").getAsString());
+            }
+        } catch (IOException | RuntimeException e) {
+            return ids;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return ids;
+    }
+
+    private HttpRequest chatRequest(JsonArray msgs, String useModel) {
+        JsonObject body = new JsonObject();
+        body.addProperty("model", useModel);
+        body.add("messages", msgs);
+        body.addProperty("stream", true);
+        return HttpRequest.newBuilder(URI.create(baseUrl + "/chat/completions"))
+            .timeout(firstWord) // until the service starts answering
+            .header("Authorization", "Bearer " + apiKey)
+            .header("Content-Type", "application/json")
+            .header("Accept", "text/event-stream")
+            .POST(HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8))
+            .build();
+    }
+
     @Override
     public Chunks stream(List<Message> messages) {
         if (apiKey == null) throw new GrokError("No API key", "Type /key to add one");
@@ -117,20 +194,7 @@ public final class GrokClient implements ReplySource {
             o.addProperty("content", m.content());
             msgs.add(o);
         }
-        JsonObject body = new JsonObject();
-        body.addProperty("model", model);
-        body.add("messages", msgs);
-        body.addProperty("stream", true);
-
-        HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl + "/chat/completions"))
-            .timeout(firstWord) // until Grok starts answering
-            .header("Authorization", "Bearer " + apiKey)
-            .header("Content-Type", "application/json")
-            .header("Accept", "text/event-stream")
-            .POST(HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8))
-            .build();
-
-        return new Stream(request, deadline);
+        return new Stream(msgs, deadline);
     }
 
     /** Turn a failed response into a message, using the error text when it says more than the code. */
@@ -140,11 +204,12 @@ public final class GrokClient implements ReplySource {
         if (status == 401 || status == 403 || text.contains("api key")) {
             return new GrokError("Bad API key", "Type /key to change it");
         }
-        if (status == 404 || text.contains("model") && (text.contains("not exist") || text.contains("not found"))) {
-            return new GrokError("Unknown model", "Check GROK_MODEL in .env");
+        if (status == 404 || text.contains("model")
+                && (text.contains("not exist") || text.contains("not found") || text.contains("decommissioned"))) {
+            return new GrokError("Unknown model", "Model not available");
         }
         if (status == 429) return new GrokError("Rate limited", "Wait a moment and try again");
-        return new GrokError("Grok error", "Something went wrong on Grok's side (" + status + ")");
+        return new GrokError("AI error", "Something went wrong on its side (" + status + ")");
     }
 
     /** The text in one server-sent-event line, or null if it carries none. */
@@ -172,7 +237,7 @@ public final class GrokClient implements ReplySource {
         private static final Object CANCEL = new Object();
 
         private final BlockingQueue<Object> queue = new LinkedBlockingQueue<>();
-        private final HttpRequest request;
+        private final JsonArray msgs;
         private final long deadline;
         private final Thread worker;
         private volatile InputStream body;
@@ -180,8 +245,8 @@ public final class GrokClient implements ReplySource {
         private String next;
         private boolean done;
 
-        Stream(HttpRequest request, long deadline) {
-            this.request = request;
+        Stream(JsonArray msgs, long deadline) {
+            this.msgs = msgs;
             this.deadline = deadline;
             // The request runs here too, so the chat can show a spinner and Ctrl+C works while waiting.
             worker = new Thread(this::run, "grok-stream");
@@ -190,25 +255,33 @@ public final class GrokClient implements ReplySource {
         }
 
         private void run() {
+            for (int attempt = 0; attempt < 2; attempt++) {
+                if (!attempt()) return;
+            }
+        }
+
+        /** One try. Returns true to try again (the model was swapped for one that exists). */
+        private boolean attempt() {
+            String useModel = model;
             HttpResponse<InputStream> response;
             try {
-                response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
+                response = http.send(chatRequest(msgs, useModel), HttpResponse.BodyHandlers.ofInputStream());
             } catch (HttpConnectTimeoutException | ConnectException e) {
-                fail(new GrokError("No internet", "Couldn't reach Grok"));
-                return;
+                fail(new GrokError("No internet", "Couldn't reach the AI"));
+                return false;
             } catch (HttpTimeoutException e) {
-                fail(new GrokError("Timed out", "Grok took too long to answer"));
-                return;
+                fail(new GrokError("Timed out", "The AI took too long to answer"));
+                return false;
             } catch (IOException e) {
-                fail(new GrokError("No internet", "Couldn't reach Grok"));
-                return;
+                fail(new GrokError("No internet", "Couldn't reach the AI"));
+                return false;
             } catch (InterruptedException e) {
-                return; // stopped with close()
+                return false; // stopped with close()
             }
             body = response.body();
             if (closed) {
                 closeQuietly(body);
-                return;
+                return false;
             }
             if (response.statusCode() != 200) {
                 String text = "";
@@ -217,10 +290,26 @@ public final class GrokClient implements ReplySource {
                 } catch (IOException ignored) {
                     // the status code alone will do
                 }
-                fail(errorFor(response.statusCode(), text));
-                return;
+                GrokError error = errorFor(response.statusCode(), text);
+                if (error.title().equals("Unknown model")) {
+                    // Ask the service what this key may use, and switch to a good chat model.
+                    String other = pickModel(provider(), listModels());
+                    if (other != null && !other.equals(useModel) && !closed) {
+                        model = other;
+                        try {
+                            onModelChange.accept(other);
+                        } catch (RuntimeException ignored) {
+                            // remembering it is a bonus
+                        }
+                        return true;
+                    }
+                    error = new GrokError("Unknown model", useModel + " isn't available");
+                }
+                fail(error);
+                return false;
             }
             read();
+            return false;
         }
 
         private void fail(GrokError e) {
@@ -237,7 +326,7 @@ public final class GrokClient implements ReplySource {
                 }
                 queue.add(END);
             } catch (IOException e) {
-                if (!closed) queue.add(new GrokError("No internet", "Connection to Grok dropped"));
+                if (!closed) queue.add(new GrokError("No internet", "Connection dropped"));
             }
         }
 
@@ -261,7 +350,7 @@ public final class GrokClient implements ReplySource {
                 close();
                 throw overTotal
                     ? new GrokError("Too slow", "No full reply within " + total.toSeconds() + "s")
-                    : new GrokError("Timed out", "Grok went quiet");
+                    : new GrokError("Timed out", "The AI went quiet");
             }
             if (item == END) {
                 done = true;
