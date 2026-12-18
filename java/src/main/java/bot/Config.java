@@ -27,6 +27,25 @@ public record Config(String apiKey, String model, String groqModel, Duration fir
         return provider == GrokClient.Provider.GROQ ? groqModel : model;
     }
 
+    /**
+     * Where learned answers live: in a {@code data} folder next to Bot.exe, so they travel with
+     * the app when it's shared; in the data folder when running from source or when the app's
+     * folder can't be written to. Answers from an older version are moved over once.
+     */
+    public static Path knowledgeFile(Path appFolder, Path dataDir) {
+        Path fallback = dataDir.resolve("knowledge.db");
+        if (appFolder == null) return fallback;
+        try {
+            Path dir = Files.createDirectories(appFolder.resolve("data"));
+            Files.delete(Files.createTempFile(dir, "write-check", ".tmp"));
+            Path file = dir.resolve("knowledge.db");
+            if (!Files.exists(file) && Files.isRegularFile(fallback)) Files.copy(fallback, file);
+            return file;
+        } catch (IOException | SecurityException e) {
+            return fallback;
+        }
+    }
+
     public Path dbPath() {
         return dataDir.resolve("knowledge.db");
     }

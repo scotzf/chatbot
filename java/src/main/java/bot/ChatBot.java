@@ -14,7 +14,19 @@ public final class ChatBot {
     private final String systemPrompt;
     private final int maxHistory;
     private final List<Message> history = new ArrayList<>();
+    private final LocalAnswers local = new LocalAnswers();
+    private int offlineTurn;
     private ReplySource grok;
+
+    /** What the bot says when it can't reach the AI and doesn't know the answer. */
+    private static final String[] OFFLINE_REPLIES = {
+        "Unfortunately there's no internet connection at the moment, and I don't know about that yet. "
+            + "Ask me again once you're back online.",
+        "I can't reach the internet right now, and that isn't something I've learned yet. "
+            + "Try again when you're connected.",
+        "Looks like we're offline. I don't have an answer for that saved, but I can still tell you "
+            + "the time, the date, do maths, or answer things I already know.",
+    };
     /** Stored question behind the last reply, if that reply came from (or went into) the knowledge. */
     private String lastEntry;
 
@@ -45,6 +57,11 @@ public final class ChatBot {
         String q = question.strip();
         if (q.isEmpty()) throw new IllegalArgumentException("empty question");
         lastEntry = null;
+        String worked = local.answer(q); // time, date, maths: never stored, always fresh
+        if (worked != null) {
+            remember(q, worked);
+            return new Reply(Source.KNOWN, Chunks.of(worked));
+        }
         KnowledgeBase.Match match = kb.find(q);
         if (match != null) {
             lastEntry = match.norm();
@@ -56,6 +73,11 @@ public final class ChatBot {
         messages.addAll(history);
         messages.add(new Message("user", q));
         return new Reply(Source.GROK, new Learning(q, grok.stream(messages)));
+    }
+
+    /** A friendly reply for when the AI can't be reached; varies each time. */
+    public String offlineReply() {
+        return OFFLINE_REPLIES[offlineTurn++ % OFFLINE_REPLIES.length];
     }
 
     public void clear() {

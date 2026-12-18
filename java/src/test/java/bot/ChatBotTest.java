@@ -203,6 +203,27 @@ class ChatBotTest {
     }
 
     @Test
+    void timeAndMathsAnsweredLocally() {
+        FakeGrok grok = new FakeGrok();
+        ChatBot bot = new ChatBot(kb, grok, "sys");
+        ChatBot.Reply r = bot.ask("what is 6*7");
+        assertEquals(ChatBot.Source.KNOWN, r.source());
+        assertEquals("6 × 7 = 42", answer(r));
+        assertTrue(answer(bot.ask("what time is it")).startsWith("It's "));
+        assertTrue(grok.calls.isEmpty());
+        assertNull(kb.exact("what is 6*7")); // worked out, not stored
+        assertNull(bot.forget());
+    }
+
+    @Test
+    void offlineRepliesAreFriendlyAndVary() {
+        ChatBot bot = new ChatBot(kb, new FakeGrok(), "sys");
+        String a = bot.offlineReply(), b = bot.offlineReply();
+        assertNotEquals(a, b);
+        assertTrue(a.toLowerCase().contains("internet") || a.toLowerCase().contains("offline"), a);
+    }
+
+    @Test
     void grokCanBeSwapped() {
         ChatBot bot = new ChatBot(kb, new FakeGrok("one"), "sys");
         bot.setGrok(new FakeGrok("two"));

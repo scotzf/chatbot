@@ -18,6 +18,22 @@ class UiTest {
         }
     }
 
+    static final class OfflineGrok implements ReplySource {
+        public Chunks stream(List<Message> m) {
+            return new Chunks() {
+                public boolean hasNext() {
+                    throw new GrokError("No internet", "Couldn't reach the AI");
+                }
+
+                public String next() {
+                    throw new IllegalStateException();
+                }
+
+                public void close() {}
+            };
+        }
+    }
+
     static final class InterruptedGrok implements ReplySource {
         public Chunks stream(List<Message> m) {
             return new Chunks() {
@@ -54,6 +70,8 @@ class UiTest {
         }
     }
 
+    static Ui.Sharer sharer;
+
     static String session(ReplySource grok, Keys keys, String... lines) {
         KnowledgeBase kb = KnowledgeBase.inMemory();
         kb.add("hi", "Hey!");
@@ -61,7 +79,9 @@ class UiTest {
         PrintWriter out = new PrintWriter(sw);
         Deque<String> in = new ArrayDeque<>(List.of(lines));
         Ui.Input input = (prompt, secret) -> in.isEmpty() ? null : in.poll();
-        new Ui(new ChatBot(kb, grok, "sys"), out, input, new Style(false, true), 80, keys, false).run();
+        Ui ui = new Ui(new ChatBot(kb, grok, "sys"), out, input, new Style(false, true), 80, keys, false);
+        ui.setSharer(sharer);
+        ui.run();
         out.flush();
         kb.close();
         return sw.toString();
@@ -122,6 +142,16 @@ class UiTest {
     }
 
     @Test
+    void offlineGivesAFriendlyReplyNotAnError() {
+        String text = session(new OfflineGrok(), new Keys(), "who won the 1998 world cup", "hi", "what is 2+2", "/exit");
+        assertFalse(text.contains("✖ No internet"), text);
+        assertTrue(text.toLowerCase().contains("internet connection"), text);
+        assertTrue(text.contains("📴"), text);
+        assertTrue(text.contains("Hey!"), text);       // known answers still work
+        assertTrue(text.contains("2 + 2 = 4"), text);  // and maths
+    }
+
+    @Test
     void unknownCommand() {
         assertTrue(session("/foo", "/exit").contains("/help"));
     }
@@ -171,6 +201,24 @@ class UiTest {
     @Test
     void helpListsCommands() {
         String text = session("/help", "/exit");
-        for (String c : new String[] {"/clear", "/forget", "/key", "/exit"}) assertTrue(text.contains(c), c);
+        for (String c : new String[] {"/clear", "/forget", "/key", "/share", "/exit"}) assertTrue(text.contains(c), c);
+    }
+
+    @Test
+    void shareMakesZip() {
+        sharer = () -> java.nio.file.Path.of("C:/Users/x/Desktop/Bot.zip");
+        try {
+            String text = session("/share", "/exit");
+            assertTrue(text.contains("Bot.zip"), text);
+            assertTrue(text.contains("📦"), text);
+        } finally {
+            sharer = null;
+        }
+    }
+
+    @Test
+    void shareOutsideTheExe() {
+        String text = session("/share", "/exit"); // no sharer: running from source
+        assertTrue(text.contains("Only in Bot.exe"), text);
     }
 }

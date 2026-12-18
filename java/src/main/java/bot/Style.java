@@ -58,6 +58,8 @@ public final class Style {
     public String known() { return fancy ? "⚡" : "»"; }
     public String grok() { return fancy ? "🌐" : "»"; }
     public String time() { return fancy ? "⏱" : "Time"; }
+    public String box() { return fancy ? "📦" : "Zip"; }
+    public String offline() { return fancy ? "📴 Offline" : "Offline"; }
     public String learned() { return fancy ? "📚" : "Learned"; }
     public String forgot() { return fancy ? "🗑" : "Forgot"; }
     public String cross() { return fancy ? "✖" : "x"; }

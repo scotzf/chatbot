@@ -52,13 +52,17 @@ public final class Main {
         // which is always writable, rather than the system temp folder.
         Path nativeDir = java.nio.file.Files.createDirectories(dataDir.resolve("native"));
         System.setProperty("org.sqlite.tmpdir", nativeDir.toString());
+        // Set by Bot.exe: the folder it lives in. Null when running from source.
+        String exe = System.getProperty("jpackage.app-path");
+        Path appFolder = exe == null ? null : Path.of(exe).toAbsolutePath().getParent();
+        Path home = Path.of(System.getProperty("user.home"));
 
         try (Terminal terminal = TerminalBuilder.builder()
                 .system(true)
                 .name("Bot")
                 .encoding(StandardCharsets.UTF_8)
                 .build();
-             KnowledgeBase kb = new KnowledgeBase(cfg.dbPath())) {
+             KnowledgeBase kb = new KnowledgeBase(Config.knowledgeFile(appFolder, dataDir))) {
 
             try (InputStream seed = Main.class.getResourceAsStream("/seed.json")) {
                 if (seed != null) kb.loadSeed(new InputStreamReader(seed, StandardCharsets.UTF_8));
@@ -102,6 +106,13 @@ public final class Main {
             Ui ui = new Ui(bot, out, input, Style.detect(color),
                 () -> terminal.getWidth() > 0 ? terminal.getWidth() : 80, keys, color);
             terminal.handle(Terminal.Signal.INT, s -> ui.interrupt()); // Ctrl+C stops a reply
+            if (appFolder != null) {
+                ui.setSharer(() -> {
+                    Path zip = Share.destination(home);
+                    Share.makeZip(appFolder, kb, zip);
+                    return zip;
+                });
+            }
             ui.run();
         }
     }

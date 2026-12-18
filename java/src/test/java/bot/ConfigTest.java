@@ -66,6 +66,31 @@ class ConfigTest {
     }
 
     @Test
+    void knowledgeLivesNextToTheApp(@TempDir Path tmp) throws IOException {
+        Path app = Files.createDirectories(tmp.resolve("Bot"));
+        Path data = tmp.resolve("appdata");
+        assertEquals(app.resolve("data").resolve("knowledge.db"), Config.knowledgeFile(app, data));
+        assertTrue(Files.isDirectory(app.resolve("data")));
+    }
+
+    @Test
+    void knowledgeMovesFromOldPlaceOnce(@TempDir Path tmp) throws IOException {
+        Path app = Files.createDirectories(tmp.resolve("Bot"));
+        Path data = Files.createDirectories(tmp.resolve("appdata"));
+        Files.writeString(data.resolve("knowledge.db"), "old");
+        Path file = Config.knowledgeFile(app, data);
+        assertEquals("old", Files.readString(file));
+        Files.writeString(file, "new");
+        Config.knowledgeFile(app, data); // already there: not overwritten
+        assertEquals("new", Files.readString(file));
+    }
+
+    @Test
+    void knowledgeWithoutAppFolderStaysInDataDir(@TempDir Path data) {
+        assertEquals(data.resolve("knowledge.db"), Config.knowledgeFile(null, data));
+    }
+
+    @Test
     void groqKeyFromEnvironment(@TempDir Path data, @TempDir Path work) {
         assertEquals("gsk_1", Config.load(data, work, Map.of("GROQ_API_KEY", "gsk_1")).apiKey());
     }

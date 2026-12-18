@@ -10,7 +10,12 @@ import java.util.function.IntSupplier;
 /** The terminal screen: header, prompt, streamed replies, commands, session summary. */
 public final class Ui {
 
-    public enum Command { HELP, CLEAR, FORGET, KEY, EXIT, UNKNOWN }
+    public enum Command { HELP, CLEAR, FORGET, KEY, SHARE, EXIT, UNKNOWN }
+
+    /** Makes the shareable zip and says where it went. */
+    public interface Sharer {
+        java.nio.file.Path share() throws Exception;
+    }
 
     /** Reads one line; returns null when input ends (Ctrl+D, Ctrl+Z, Ctrl+C at the prompt). */
     public interface Input {
@@ -36,6 +41,7 @@ public final class Ui {
         COMMANDS.put("/clear", new CommandInfo(Command.CLEAR, "New chat"));
         COMMANDS.put("/forget", new CommandInfo(Command.FORGET, "Forget last"));
         COMMANDS.put("/key", new CommandInfo(Command.KEY, "AI key"));
+        COMMANDS.put("/share", new CommandInfo(Command.SHARE, "Share bot"));
         COMMANDS.put("/exit", new CommandInfo(Command.EXIT, "Quit"));
         COMMANDS.put("/quit", new CommandInfo(Command.EXIT, null));
     }
@@ -50,6 +56,7 @@ public final class Ui {
     private final KeyStore keys;
     private final boolean animate;
     private volatile Chunks current;
+    private Sharer sharer;
 
     private final long startedAt = System.nanoTime();
     private int knownAtStart;
@@ -69,6 +76,11 @@ public final class Ui {
 
     public Ui(ChatBot bot, PrintWriter out, Input in, Style st, int width, KeyStore keys, boolean animate) {
         this(bot, out, in, st, () -> width, keys, animate);
+    }
+
+    /** Set when running as Bot.exe; without it /share isn't available. */
+    public void setSharer(Sharer sharer) {
+        this.sharer = sharer;
     }
 
     /** Ctrl+C while a reply is coming: stop it. */
@@ -119,6 +131,7 @@ public final class Ui {
                 header();
             }
             case FORGET -> forget();
+            case SHARE -> share();
             case KEY -> {
                 String[] parts = line.strip().split("\\s+", 2);
                 key(parts.length > 1 ? parts[1] : null);
@@ -147,6 +160,22 @@ public final class Ui {
             }
         });
         out.println(st.paint(String.format("%-9s", "Ctrl+C"), Style.BOLD, Style.GROK) + st.paint("Stop reply", Style.MUTED));
+    }
+
+    private void share() {
+        if (sharer == null) {
+            out.println(st.paint(st.cross() + " Only in Bot.exe", Style.MUTED));
+            return;
+        }
+        out.print(st.paint(st.box() + " ", Style.GOOD));
+        out.flush();
+        try {
+            java.nio.file.Path zip = sharer.share();
+            out.println(st.paint(zip.toString(), Style.BOLD, Style.GOOD)
+                + "   " + st.paint(st.known() + " " + bot.knowledge().size(), Style.BOLD, Style.KNOWN));
+        } catch (Exception e) {
+            out.println(st.paint(st.cross() + " Couldn't share", Style.BOLD, Style.ERROR));
+        }
     }
 
     private void forget() {
@@ -215,8 +244,17 @@ public final class Ui {
             if (known) knownReplies++;
             else grokReplies++;
         } catch (GrokError e) {
-            md.finish();
-            footer = error(e);
+            if (!any && isOffline(e)) {
+                // No internet and nothing known: answer in words, not with an error.
+                if (spinner != null) spinner.stop();
+                any = true;
+                md.write(bot.offlineReply());
+                md.finish();
+                footer = st.paint(st.offline(), Style.DIM, Style.WARN);
+            } else {
+                md.finish();
+                footer = error(e);
+            }
         } catch (Chunks.Cancelled e) {
             md.finish();
             footer = st.paint(st.stop() + " Stopped", Style.BOLD, Style.WARN);
@@ -232,6 +270,10 @@ public final class Ui {
             out.println(footer);
         }
         out.println();
+    }
+
+    private static boolean isOffline(GrokError e) {
+        return e.title().equals("No internet") || e.title().equals("Timed out");
     }
 
     private String error(GrokError e) {

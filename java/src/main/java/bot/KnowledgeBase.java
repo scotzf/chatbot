@@ -240,6 +240,16 @@ public final class KnowledgeBase implements AutoCloseable {
         return added;
     }
 
+    /** Write a clean, consistent copy of the knowledge to {@code target} (which must not exist). */
+    public void snapshot(Path target) throws IOException {
+        try (PreparedStatement ps = db.prepareStatement("VACUUM INTO ?")) {
+            ps.setString(1, target.toAbsolutePath().toString());
+            ps.execute();
+        } catch (SQLException e) {
+            throw new IOException("Couldn't copy knowledge: " + e.getMessage(), e);
+        }
+    }
+
     private void rollback() {
         try {
             db.rollback();
